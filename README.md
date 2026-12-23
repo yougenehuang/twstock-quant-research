@@ -1,61 +1,67 @@
-# twstock: Taiwan Equity Quant Research
+# Taiwan Equity Quant Research
 
-A Python research system for building, backtesting and auditing systematic trading strategies on the full Taiwan stock market (TWSE and TPEx). Research and paper trading only.
+I built a Taiwan stock strategy that backtested at about 88% a year. I didn't trust the number, so I audited it. With orders that could really have filled, it earned about 15 to 16% a year, and I shut it down under rules I wrote before the final audit.
 
-## Highlights
+**中文摘要：** 這個台股策略的初版回測年化報酬約 88%。我逐項稽核後找到四個重大問題，換成實際可成交的條件後，年化報酬降到約 15% 至 16%，最後依事先寫好的規則停用。
 
-- End-to-end pipeline: market data ingestion, signal generation, backtesting, attribution and paper trading (Fubon Neo API, Telegram signal bot)
-- Built a true mark-to-market portfolio simulator (`v3_validation/src/mtm_engine.py`) and verified it against an independent rewrite (`audit/mtm_engine_ref.py`): max difference 5.55e-16 across full history, 10 of 10 hand-computed test cases pass
-- Ran a pre-registered, multi-gate validation and killed the flagship strategy when it failed
+![Growth of 1 from January 2021 to June 2026: the original backtest reaches 31.7x, the version with realistic fills reaches 2.3x](docs/equity_curve.png)
 
-## Tech Stack
+## Results
 
-Python, pandas, NumPy, SQLite, Fubon Neo API, Telegram Bot API, macOS launchd
+| | CAGR | Max drawdown | CAGR / drawdown |
+|---|---|---|---|
+| Original backtest | 88% | 9% | 9.88 |
+| Realistic fills | 15% | 10% | 1.57 |
+| Realistic fills, true daily mark-to-market | 16% | 12% | 1.37 |
+| TAIEX buy and hold, same period | 23% | 32% | 0.73 |
 
-## Case Study: v3-mod (Volume Spike, Pullback to 5MA)
+The bar to continue was a CAGR / drawdown ratio of 3.0. The strategy missed it, and it also returned less than simply holding the index.
 
-**Setup.** Buy stocks that print a volume spike, then pull back to the 5-day moving average. Full-market universe.
+## The strategy
 
-**Initial backtest.** 1,961 trades, 55.6% win rate, about 88% CAGR, about 9% max drawdown.
+Buy a stock after a volume spike, when it pulls back to its 5-day moving average. The backtest produced 1,961 trades in 709 stocks between 2021 and 2026. About 73% of those trades were in electronics and semiconductor sectors, including 313 trades in 106 semiconductor stocks.
 
-**What the audit found.** Pass/fail gates were written before testing (`audit/verdict_rule.md`), then each assumption was checked:
+## The four problems
 
-1. **Look-ahead bias in entry price.** Entries used the same-day 5MA. A realistic limit order at the prior day's 5MA filled on only 41% of trades, and 82.8% of the original profit came from trades that could not have filled. Realistic CAGR fell to about 15%.
-2. **Smoothed return series.** Daily returns used a constant per-position rate instead of true close-to-close marking. With a verified mark-to-market engine, Calmar came in at 1.37, failing the 3.0 gate.
-3. **Alpha decay.** The alpha t-stat fell from 12.07 to 4.30 to 2.41 as each correction was applied.
-4. **Unadjusted prices.** Prices were not adjusted for dividends, so ex-dividend days booked phantom losses. This fourth material bug triggered the pre-committed kill rule.
+1. **Look-ahead price.** Entries used the same day's 5-day average, which isn't known until the close.
+2. **Unrealistic fills.** The backtest assumed every order filled. A limit order at the prior day's average filled on only 41% of trades, and 82.8% of the original profit came from trades that would not have filled.
+3. **Smoothed returns.** Daily returns were spread evenly over each holding period instead of using real closing prices, which understated risk.
+4. **Unadjusted prices.** Prices were not adjusted for dividends, so ex-dividend days showed false losses. The size of this effect is still unknown, so treat every figure here as approximate.
 
-**Verdict: Killed.** The strategy did not survive realistic execution and data checks.
+As the entry, fill and return problems were corrected, the t-statistic on alpha fell from 12.07 to 4.30 to 2.41. The fourth problem triggered the stop rule in [`audit/verdict_rule.md`](audit/verdict_rule.md).
 
-**Lessons**
-- Fill realism matters more than signal quality
-- Write stop rules before seeing results
-- Verify the engine independently before trusting any metric
+## How I checked it
 
-## Repository Layout
+- Rewrote the portfolio engine independently. The two versions agree to 5.55e-16 on every day of the test period.
+- Tested both engines on 10 cases worked out by hand. All 10 pass.
+- Compared several ways of placing the order. None cleared the bar.
+
+## What I took from it
+
+- Check whether orders can fill before studying the signal.
+- Write the stop rule before seeing the result.
+- Adjust prices for dividends before the first backtest, not after the last one.
+
+## What's in this repo
 
 | Path | Contents |
 |---|---|
-| `v3_validation/src/` | Validation phases (reproduce, attribution, regime, sensitivity, fill realism, execution variants) and the MTM engine |
-| `v3_validation/reports/` | Phase reports, `summary.md`, `summary_v2.md`, trade and return CSVs |
-| `audit/` | Independent engine rewrite, synthetic test suite, pre-registered kill rule, final verdict |
+| [`audit/`](audit) | Independent engine, test cases, stop rule and [final verdict](audit/FINAL_VERDICT.md) (Chinese) |
+| [`v3_validation/src/`](v3_validation/src) | Validation code and the mark-to-market engine |
+| [`v3_validation/reports/`](v3_validation/reports) | Reports, trade lists and daily returns. Start with [`summary_v2.md`](v3_validation/reports/summary_v2.md) |
+| [`scripts/plot_equity.py`](scripts/plot_equity.py) | Rebuilds the chart above |
 
-Some reports are written in Traditional Chinese.
-
-## Run the Tests
+**Not included:** the price database, data download, signal scanner and the Telegram bot used for paper trading are private. The validation scripts need that database, but the tests and the chart run without it.
 
 ```bash
 pip install -r requirements.txt
 python audit/test_mtm_synthetic.py
+python scripts/plot_equity.py
 ```
 
-The validation phase scripts need the private price database, which is not included.
+## Next
 
-## Current Work
-
-- Moving from pattern-based triggers to a cross-sectional factor model, with patterns and indicators as features
-- Building a dividend-adjusted price layer and a cross-sectional research harness
-
-## Disclaimer
+- A dividend-adjusted price layer
+- A cross-sectional factor model that ranks stocks, using price patterns as inputs instead of triggers
 
 Research and paper trading only. Not investment advice.
